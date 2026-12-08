@@ -1,5 +1,6 @@
 // Operator-only commands. Keep configuration outside the repository.
-import {mkdirSync,readFileSync,writeFileSync,statSync,lstatSync,existsSync} from "node:fs";
+import {mkdirSync,readFileSync,writeFileSync,statSync,lstatSync,existsSync,renameSync} from "node:fs";
+import {DatabaseSync} from "node:sqlite";
 import {homedir} from "node:os";
 import {join} from "node:path";
 import {randomBytes,createHash} from "node:crypto";
@@ -24,6 +25,25 @@ try{
    writeFileSync(file,JSON.stringify(args.map(wallet=>({wallet,code:randomBytes(24).toString("hex")}))),{mode:0o600,flag:"wx"});
    console.log("Five private invitations initialized.");
   }
+ }else if(action==="replace"){
+  // Stop the registration server before using this operator command.
+  if(args.length!==5||new Set(args).size!==5||args.some(w=>!valid(w)||w===source))throw Error("Exactly five distinct recipient addresses required");
+  const rows=config(),old=new Map(rows.map(r=>[r.wallet,r]));
+  const dbpath=join(dir,"candidates.sqlite");
+  if(!existsSync(dbpath))throw Error("Existing registration database missing; stop");
+  const db=new DatabaseSync(dbpath,{readOnly:true});
+  let registered;
+  try{registered=db.prepare("SELECT claimed_wallet FROM pending_candidates").all().map(r=>r.claimed_wallet);}finally{db.close();}
+  if(registered.some(w=>!args.includes(w)))throw Error("Replacement would exclude an existing registration; no changes made");
+  const next=args.map(wallet=>old.get(wallet)||{wallet,code:randomBytes(24).toString("hex")});
+  if(JSON.stringify(next)!==JSON.stringify(rows)){
+   const suffix=randomBytes(8).toString("hex");
+   writeFileSync(join(dir,"invitations.backup-"+suffix+".json"),JSON.stringify(rows),{mode:0o600,flag:"wx"});
+   const tmp=join(dir,"invitations.next-"+suffix+".json");
+   writeFileSync(tmp,JSON.stringify(next),{mode:0o600,flag:"wx"});
+   renameSync(tmp,file);
+  }
+  console.log("Five invitations configured. Existing registrations retained: "+registered.length+"/5.");
  }else if(action==="show"){
   const i=Number(args[0]);if(!Number.isInteger(i)||i<1||i>5)throw Error("Use show with number 1-5");
   const row=config()[i-1];console.log("Recipient "+i+" | "+row.wallet);console.log("Private invitation: "+row.code);
@@ -38,5 +58,5 @@ try{
   server.requestTimeout=15000;server.headersTimeout=10000;
   server.on("error",()=>{console.error("Cannot start registration server; check port 8080");store.close();process.exitCode=1;});
   server.listen(8080,"127.0.0.1",()=>console.log("Pending registration active. Payments disabled."));
- }else throw Error("Use init, show, status or serve");
+ }else throw Error("Use init, replace, show, status or serve");
 }catch(e){console.error("Registration command failed: "+e.message);process.exitCode=1;}
