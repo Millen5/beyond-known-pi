@@ -1,8 +1,8 @@
 import http from "node:http";
 import {readFileSync} from "node:fs";
-import {verifyEnrollment,enrollmentReasons} from "./enrollment.mjs";
+import {verifyEnrollment,verifyIdentity,enrollmentReasons} from "./enrollment.mjs";
 import {openRegistrationStore} from "./registration-store.mjs";
-export function createRegistrationServer({store,origin,verify=verifyEnrollment,liveEnrollment=false,identityProbe=false,probeProxyOrigin=null}){
+export function createRegistrationServer({store,origin,verify=verifyEnrollment,probeVerify=verify===verifyEnrollment?verifyIdentity:verify,liveEnrollment=false,identityProbe=false,probeProxyOrigin=null}){
  const page=readFileSync(new URL("./rewards.html",import.meta.url));
  const allowedOrigin=new URL(origin).origin;
  let active=0;
@@ -29,8 +29,8 @@ export function createRegistrationServer({store,origin,verify=verifyEnrollment,l
   active++;
   try{
    let body="";for await(const chunk of req){body+=chunk.toString();if(Buffer.byteLength(body)>12000){reply(413,{error:"Request too large"});return;}}
-   const identity=await verify(JSON.parse(body));
-   if(probing)return reply(200,{verified:true,walletPresent:true,persisted:false});
+   const identity=await (probing?probeVerify:verify)(JSON.parse(body));
+   if(probing)return reply(200,{verified:true,walletPresent:!!identity.wallet,persisted:false});
    store.register(identity);return reply(200,{registered:true});
   }catch(e){const reason=enrollmentReasons.includes(e?.message)?e.message:"INVALID_REQUEST";return reply(400,{error:"Registration could not be verified",...(probing?{reason}:{})});}
   finally{active--;}
