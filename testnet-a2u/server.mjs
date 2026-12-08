@@ -16,7 +16,11 @@ export function createRegistrationServer({store,origin,verify=verifyEnrollment,l
   const probing=pathname==="/api/verify-identity";
   if(req.method!=="POST"||(!probing&&pathname!=="/api/register"))return reply(404,{error:"Not found"});
   if(probing?!identityProbe:!liveEnrollment)return reply(503,{error:"Enrollment not enabled"});
-  if(req.headers.origin!==allowedOrigin||!/^application\/json(?:;|$)/i.test(req.headers["content-type"]||""))return reply(403,{error:"Request rejected"});
+  if(req.headers.origin!==allowedOrigin||!/^application\/json(?:;|$)/i.test(req.headers["content-type"]||"")){
+   const reason=req.headers.origin!==allowedOrigin?(req.headers.origin===undefined?"ORIGIN_MISSING":req.headers.origin==="null"?"ORIGIN_NULL":"ORIGIN_MISMATCH"):"CONTENT_TYPE_INVALID";
+   if(probing)console.info("Identity probe rejected: "+reason);
+   return reply(403,{error:"Request rejected",...(probing?{reason}:{})});
+  }
   if(active>=3)return reply(429,{error:"Try later"});
   active++;
   try{
