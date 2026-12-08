@@ -18,7 +18,10 @@ export function createRegistrationServer({store,origin,verify=verifyEnrollment,l
   if(probing?!identityProbe:!liveEnrollment)return reply(503,{error:"Enrollment not enabled"});
   if(req.headers.origin!==allowedOrigin||!/^application\/json(?:;|$)/i.test(req.headers["content-type"]||"")){
    const reason=req.headers.origin!==allowedOrigin?(req.headers.origin===undefined?"ORIGIN_MISSING":req.headers.origin==="null"?"ORIGIN_NULL":"ORIGIN_MISMATCH"):"CONTENT_TYPE_INVALID";
-   if(probing)console.info("Identity probe rejected: "+reason);
+   if(probing){
+    const safeOrigin=(value)=>{try{const u=new URL(value);return ["http:","https:"].includes(u.protocol)&&!u.username&&!u.password?u.origin:"invalid";}catch{return value==="null"?"null":"missing-or-invalid";}};
+    console.info("Identity probe rejected: "+reason+" | received="+safeOrigin(req.headers.origin)+" | expected="+safeOrigin(allowedOrigin));
+   }
    return reply(403,{error:"Request rejected",...(probing?{reason}:{})});
   }
   if(active>=3)return reply(429,{error:"Try later"});
