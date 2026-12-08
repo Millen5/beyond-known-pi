@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Beyond Rewards — Testnet</title><script src="https://sdk.minepi.com/pi-sdk.js"></script><style>body{font:16px system-ui;background:#141329;color:#fff;margin:0;padding:24px}main{max-width:480px;margin:8vh auto;padding:26px;border:1px solid #605678;border-radius:20px}h1{color:#e2c78a}button{width:100%;padding:16px;border:0;border-radius:10px;background:#e2c78a;color:#17152b;font-weight:bold}button:disabled{opacity:.5}#status{overflow-wrap:anywhere;line-height:1.6}small{color:#c7c1d7}</style></head><body><main><small>BEYOND THE KNOWN · TESTNET ONLY</small><h1>Beyond Rewards</h1><p>Volunteer registration for educational payment testing. No payment or wallet passphrase is required. This page does not send rewards.</p><label><input type="checkbox" id="consent"> I consent to sharing my Pi identity and wallet address with the test operator for this campaign.</label><p><button id="signin" disabled>Sign in with Pi</button></p><p id="status" role="status" aria-live="polite">Open within the registered Testnet app.</p></main><script type="module">
+const consent=document.getElementById("consent"),button=document.getElementById("signin"),status=document.getElementById("status");
+consent.addEventListener("change",()=>button.disabled=!consent.checked);
+button.addEventListener("click",async()=>{
+ button.disabled=true;
+ try{
+ if(!window.Pi)throw Error("Pi SDK unavailable");
+ await Pi.init({version:"2.0",sandbox:true});
+ let incomplete=false;
+ const auth=await Pi.authenticate(["username","payments","wallet_address"],()=>{incomplete=true});
+ if(incomplete)throw Error("Unresolved payment; contact operator");
+ if(!auth?.accessToken)throw Error("Authentication unavailable");
+ const response=await fetch("./api/register",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({accessToken:auth.accessToken,consent:true}),credentials:"same-origin",redirect:"error"});
+ if(!response.ok)throw Error("Registration unavailable");
+ status.textContent="Registration received. No payment has been sent.";
+ }catch{status.textContent="Registration not completed. Open the configured Testnet app and contact the operator if this continues."}
+ finally{button.disabled=!consent.checked}
+});
+</script></body></html>
