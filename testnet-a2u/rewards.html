@@ -1,6 +1,8 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Beyond Rewards — Testnet</title><script src="https://sdk.minepi.com/pi-sdk.js"></script><style>body{font:16px system-ui;background:#141329;color:#fff;margin:0;padding:24px}main{max-width:480px;margin:8vh auto;padding:26px;border:1px solid #605678;border-radius:20px}h1{color:#e2c78a}button{width:100%;padding:16px;border:0;border-radius:10px;background:#e2c78a;color:#17152b;font-weight:bold}button:disabled{opacity:.5}#status{overflow-wrap:anywhere;line-height:1.6}small{color:#c7c1d7}</style></head><body><main><small>BEYOND THE KNOWN · TESTNET ONLY</small><h1>Beyond Rewards</h1><p>Volunteer registration for educational payment testing. No payment or wallet passphrase is required. This page does not send rewards.</p><label><input type="checkbox" id="consent"> I consent to sharing my Pi identity and wallet address with the test operator for this campaign.</label><p><button id="signin" disabled>Sign in with Pi</button></p><p id="status" role="status" aria-live="polite">Open within the registered Testnet app.</p></main><script type="module">
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Beyond Rewards — Testnet</title><script src="https://sdk.minepi.com/pi-sdk.js"></script><style>body{font:16px system-ui;background:#141329;color:#fff;margin:0;padding:24px}main{max-width:480px;margin:8vh auto;padding:26px;border:1px solid #605678;border-radius:20px}h1{color:#e2c78a}button{width:100%;padding:16px;border:0;border-radius:10px;background:#e2c78a;color:#17152b;font-weight:bold}button:disabled{opacity:.5}#status{overflow-wrap:anywhere;line-height:1.6}small{color:#c7c1d7}</style></head><body><main><small>BEYOND THE KNOWN · TESTNET ONLY</small><h1>Beyond Rewards</h1><p>Volunteer registration for educational payment testing. No payment or wallet passphrase is required. This page does not send rewards.</p><label><input type="checkbox" id="consent"> I consent to sharing my Pi identity and wallet address with the test operator for this campaign.</label><fieldset id="pendingFields" hidden><legend>Invitation-only Testnet registration</legend><p><label>Testnet public wallet address <input id="claimedWallet" autocomplete="off" spellcheck="false" maxlength="56" style="width:100%;box-sizing:border-box"></label></p><p><label>Private invitation code <input id="invite" type="password" autocomplete="off" maxlength="256" style="width:100%;box-sizing:border-box"></label></p><small>Wallet ownership is not verified by registration. Never enter your wallet passphrase.</small></fieldset><p><button id="signin" disabled>Sign in with Pi</button></p><p id="status" role="status" aria-live="polite">Open within the registered Testnet app.</p></main><script type="module">
 const consent=document.getElementById("consent"),button=document.getElementById("signin"),status=document.getElementById("status");
+const pendingFields=document.getElementById("pendingFields"),claimedWallet=document.getElementById("claimedWallet"),invite=document.getElementById("invite");
+fetch("/health",{cache:"no-store",redirect:"error"}).then(r=>r.ok?r.json():null).then(s=>{if(s?.pendingEnrollmentEnabled===true)pendingFields.hidden=false;}).catch(()=>{});
 consent.addEventListener("change",()=>button.disabled=!consent.checked);
 button.addEventListener("click",async()=>{
  button.disabled=true;
@@ -19,6 +21,18 @@ button.addEventListener("click",async()=>{
  const health=await fetch("/health",{cache:"no-store",redirect:"error"});
  if(!health.ok)throw Error("Health unavailable");
  const state=await health.json();
+ if(state.pendingEnrollmentEnabled===true){
+ pendingFields.hidden=false;
+ const wallet=claimedWallet.value.trim(),code=invite.value;
+ if(!/^G[A-Z2-7]{55}$/.test(wallet)||code.length<32||code.length>256){status.textContent="Enter your public Testnet wallet address and private invitation code, then sign in again. Never enter a wallet passphrase.";return;}
+ stage="Pending registration";
+ const response=await fetch("/api/register-pending",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({accessToken:auth.accessToken,consent:consent.checked,claimedWallet:wallet,invite:code}),credentials:"same-origin",redirect:"error"});
+ invite.value="";
+ if(!response.ok){status.textContent="Pending registration rejected (HTTP "+response.status+"). No payment sent.";return;}
+ const result=await response.json();
+ status.textContent=result.registeredPending===true&&result.walletVerified===false&&result.paymentEnabled===false?"Registration received. Wallet verification pending. No payment sent.":"Unexpected registration response.";
+ return;
+ }
  if(state.identityProbeEnabled===true&&state.enrollmentEnabled!==true){
  stage="Backend identity verification";
  const probe=await fetch("/api/verify-identity",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({accessToken:auth.accessToken,consent:true}),redirect:"error"});
