@@ -1,0 +1,32 @@
+name: Testnet A2U checks
+on:
+  push:
+    branches: [testnet-a2u-payments]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test testnet-a2u/*.test.mjs
+      - name: Validate SQLite schema
+        run: |
+          python3 - <<'PY'
+          import sqlite3
+          db=sqlite3.connect(':memory:')
+          db.executescript(open('testnet-a2u/ledger.sql').read())
+          db.execute("INSERT INTO reward_claims(slot,uid,wallet) VALUES(1,'u1','w1')")
+          for row in [(2,'u1','w2'),(2,'u2','w1'),(6,'u6','w6')]:
+              try:
+                  db.execute('INSERT INTO reward_claims(slot,uid,wallet) VALUES(?,?,?)',row)
+              except sqlite3.IntegrityError:
+                  continue
+              raise AssertionError('Constraint failed')
+          print('Ledger constraints passed')
+          PY
