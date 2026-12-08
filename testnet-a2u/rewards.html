@@ -24,7 +24,8 @@ button.addEventListener("click",async()=>{
  const probe=await fetch("/api/verify-identity",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({accessToken:auth.accessToken,consent:true}),redirect:"error"});
  let reason="UNKNOWN";
  if(!probe.ok){try{const data=await probe.json();if(["ORIGIN_MISSING","ORIGIN_NULL","ORIGIN_MISMATCH","CONTENT_TYPE_INVALID","INVALID_REQUEST","CONSENT_OR_TOKEN_MISSING","PI_API_UNREACHABLE","PI_API_TOKEN_REJECTED","PI_API_HTTP_ERROR","PI_API_INVALID_JSON","PI_UID_MISSING","PI_WALLET_MISSING","PI_WALLET_INVALID"].includes(data.reason))reason=data.reason;}catch{}}
- status.textContent=probe.ok?"Backend identity verified. Wallet present. No registration stored or payment sent.":"Backend identity verification failed (HTTP "+probe.status+"). Reason: "+reason+". No payment sent.";
+ if(probe.ok){const result=await probe.json();status.textContent=result.verified===true?"Backend UID verified. "+(result.walletPresent===true?"Wallet present in API response.":"Wallet not returned by API; wallet verification pending.")+" No registration stored or payment sent.":"Unexpected verification response.";return;}
+ status.textContent="Backend identity verification failed (HTTP "+probe.status+"). Reason: "+reason+". No payment sent.";
  return;
  }
  if(state.enrollmentEnabled!==true){status.textContent="Pi SDK sign-in succeeded. Registration is disabled for testing. No identity sent to our backend and no payment sent.";return;}
