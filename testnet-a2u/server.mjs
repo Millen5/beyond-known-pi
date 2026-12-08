@@ -2,7 +2,7 @@ import http from "node:http";
 import {readFileSync} from "node:fs";
 import {verifyEnrollment,verifyIdentity,enrollmentReasons} from "./enrollment.mjs";
 import {openRegistrationStore} from "./registration-store.mjs";
-export function createRegistrationServer({store,origin,verify=verifyEnrollment,probeVerify=verify===verifyEnrollment?verifyIdentity:verify,liveEnrollment=false,identityProbe=false,probeProxyOrigin=null,pendingStore=null,pendingEnrollment=false,pendingVerify=verifyIdentity}){
+export function createRegistrationServer({store,origin,verify=verifyEnrollment,probeVerify=verify===verifyEnrollment?verifyIdentity:verify,liveEnrollment=false,identityProbe=false,probeProxyOrigin=null,pendingStore=null,pendingEnrollment=false,pendingVerify=verifyIdentity,pendingProxyOrigin=null}){
  if(pendingEnrollment&&(!pendingStore||typeof pendingStore.registerPending!=="function"||new URL(origin).protocol!=="https:"))throw Error("Pending enrollment requires private store and HTTPS origin");
  const page=readFileSync(new URL("./rewards.html",import.meta.url));
  const allowedOrigin=new URL(origin).origin;
@@ -19,8 +19,9 @@ export function createRegistrationServer({store,origin,verify=verifyEnrollment,p
   if(req.method!=="POST"||(!probing&&!pending&&pathname!=="/api/register"))return reply(404,{error:"Not found"});
   if(probing?!identityProbe:pending?!pendingEnrollment:!liveEnrollment)return reply(503,{error:"Enrollment not enabled"});
   const originAccepted=req.headers.origin===allowedOrigin||(probing&&identityProbe&&probeProxyOrigin!==null&&req.headers.origin===probeProxyOrigin);
-  if(!originAccepted||!/^application\/json(?:;|$)/i.test(req.headers["content-type"]||"")){
-   const reason=!originAccepted?(req.headers.origin===undefined?"ORIGIN_MISSING":req.headers.origin==="null"?"ORIGIN_NULL":"ORIGIN_MISMATCH"):"CONTENT_TYPE_INVALID";
+  const pendingProxyAccepted=pending&&pendingEnrollment&&pendingProxyOrigin!==null&&req.headers.origin===pendingProxyOrigin&&req.headers["x-beyond-registration"]==="v1";
+  if(!(originAccepted||pendingProxyAccepted)||!/^application\/json(?:;|$)/i.test(req.headers["content-type"]||"")){
+   const reason=!(originAccepted||pendingProxyAccepted)?(req.headers.origin===undefined?"ORIGIN_MISSING":req.headers.origin==="null"?"ORIGIN_NULL":"ORIGIN_MISMATCH"):"CONTENT_TYPE_INVALID";
    if(probing){
     const safeOrigin=(value)=>{try{const u=new URL(value);return ["http:","https:"].includes(u.protocol)&&!u.username&&!u.password?u.origin:"invalid";}catch{return value==="null"?"null":"missing-or-invalid";}};
     console.info("Identity probe rejected: "+reason+" | received="+safeOrigin(req.headers.origin)+" | expected="+safeOrigin(allowedOrigin));
