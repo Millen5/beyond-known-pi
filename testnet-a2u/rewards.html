@@ -22,7 +22,9 @@ button.addEventListener("click",async()=>{
  if(state.identityProbeEnabled===true&&state.enrollmentEnabled!==true){
  stage="Backend identity verification";
  const probe=await fetch("/api/verify-identity",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({accessToken:auth.accessToken,consent:true}),redirect:"error"});
- status.textContent=probe.ok?"Backend identity verified. Wallet present. No registration stored or payment sent.":"Backend identity verification failed (HTTP "+probe.status+"). Page origin: "+window.location.origin+". No payment sent.";
+ let reason="UNKNOWN";
+ if(!probe.ok){try{const data=await probe.json();if(["ORIGIN_MISSING","ORIGIN_NULL","ORIGIN_MISMATCH","CONTENT_TYPE_INVALID"].includes(data.reason))reason=data.reason;}catch{}}
+ status.textContent=probe.ok?"Backend identity verified. Wallet present. No registration stored or payment sent.":"Backend identity verification failed (HTTP "+probe.status+"). Reason: "+reason+". No payment sent.";
  return;
  }
  if(state.enrollmentEnabled!==true){status.textContent="Pi SDK sign-in succeeded. Registration is disabled for testing. No identity sent to our backend and no payment sent.";return;}
