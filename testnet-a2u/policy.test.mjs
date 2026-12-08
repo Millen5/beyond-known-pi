@@ -1,0 +1,12 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {planReward} from "./policy.mjs";
+const base={user:{uid:"u1",wallet:"recipient1",verified:true},paymentNetwork:"Pi Testnet",claims:[],approved:true,expectedWallet:"app-wallet"};
+test("valid Testnet reward",()=>assert.equal(planReward(base).amount,1));
+test("reject mainnet",()=>assert.throws(()=>planReward({...base,paymentNetwork:"Pi Network"})));
+test("reject duplicate wallet",()=>assert.throws(()=>planReward({...base,claims:[{uid:"u2",wallet:"recipient1"}]})));
+test("reject duplicate UID",()=>assert.throws(()=>planReward({...base,claims:[{uid:"u1",wallet:"recipient2"}]})));
+test("reject sixth claim",()=>assert.throws(()=>planReward({...base,claims:Array(5).fill({})})));
+test("reject missing approval",()=>assert.throws(()=>planReward({...base,approved:false})));
+test("reject unverified user",()=>assert.throws(()=>planReward({...base,user:{...base.user,verified:false}})));
+test("reject self-payment",()=>assert.throws(()=>planReward({...base,expectedWallet:"recipient1"})));
