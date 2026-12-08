@@ -18,3 +18,11 @@ test("identity probe is opt-in, origin restricted and does not persist identity"
  assert.equal((await post("/api/pay",origin,{})).status,404);
  }finally{await new Promise(r=>s.close(r));}
 });
+
+test("explicit localhost proxy exception applies only to identity probe",async()=>{
+ const origin="https://preview.example",proxy="http://localhost:8080";let calls=0;
+ const s=createRegistrationServer({origin,identityProbe:true,probeProxyOrigin:proxy,liveEnrollment:true,store:{register(){throw Error("Unexpected write")}},verify:async()=>{calls++;return {uid:"mock",wallet:"G"+"A".repeat(55)};}});
+ await new Promise(r=>s.listen(0,"127.0.0.1",r));const url="http://127.0.0.1:"+s.address().port;
+ const post=(path,source)=>fetch(url+path,{method:"POST",headers:{origin:source,"content-type":"application/json"},body:JSON.stringify({accessToken:"mock",consent:true})});
+ try{assert.equal((await post("/api/verify-identity",proxy)).status,200);assert.equal((await post("/api/verify-identity","http://localhost:8081")).status,403);assert.equal((await post("/api/verify-identity","null")).status,403);assert.equal((await post("/api/register",proxy)).status,403);assert.equal(calls,1);}finally{await new Promise(r=>s.close(r));}
+});
