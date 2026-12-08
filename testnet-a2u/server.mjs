@@ -35,7 +35,7 @@ export function createRegistrationServer({store,origin,verify=verifyEnrollment,p
    const input=JSON.parse(body);
    if(pending){
     const identity=await pendingVerify({accessToken:input.accessToken,consent:input.consent});
-    const result=pendingStore.registerPending({verifiedUid:identity.uid,claimedWallet:input.claimedWallet,invite:input.invite,consent:input.consent});
+    const result=await pendingStore.registerPending({verifiedUid:identity.uid,claimedWallet:input.claimedWallet,invite:input.invite,consent:input.consent});
     if(result.registeredPending!==true)throw Error("Pending intake rejected");
     return reply(200,{registeredPending:true,walletVerified:false,paymentEnabled:false});
    }
