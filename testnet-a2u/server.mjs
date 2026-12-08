@@ -2,7 +2,7 @@ import http from "node:http";
 import {readFileSync} from "node:fs";
 import {verifyEnrollment} from "./enrollment.mjs";
 import {openRegistrationStore} from "./registration-store.mjs";
-export function createRegistrationServer({store,origin,verify=verifyEnrollment,liveEnrollment=false,identityProbe=false}){
+export function createRegistrationServer({store,origin,verify=verifyEnrollment,liveEnrollment=false,identityProbe=false,probeProxyOrigin=null}){
  const page=readFileSync(new URL("./rewards.html",import.meta.url));
  const allowedOrigin=new URL(origin).origin;
  let active=0;
@@ -16,8 +16,9 @@ export function createRegistrationServer({store,origin,verify=verifyEnrollment,l
   const probing=pathname==="/api/verify-identity";
   if(req.method!=="POST"||(!probing&&pathname!=="/api/register"))return reply(404,{error:"Not found"});
   if(probing?!identityProbe:!liveEnrollment)return reply(503,{error:"Enrollment not enabled"});
-  if(req.headers.origin!==allowedOrigin||!/^application\/json(?:;|$)/i.test(req.headers["content-type"]||"")){
-   const reason=req.headers.origin!==allowedOrigin?(req.headers.origin===undefined?"ORIGIN_MISSING":req.headers.origin==="null"?"ORIGIN_NULL":"ORIGIN_MISMATCH"):"CONTENT_TYPE_INVALID";
+  const originAccepted=req.headers.origin===allowedOrigin||(probing&&identityProbe&&probeProxyOrigin!==null&&req.headers.origin===probeProxyOrigin);
+  if(!originAccepted||!/^application\/json(?:;|$)/i.test(req.headers["content-type"]||"")){
+   const reason=!originAccepted?(req.headers.origin===undefined?"ORIGIN_MISSING":req.headers.origin==="null"?"ORIGIN_NULL":"ORIGIN_MISMATCH"):"CONTENT_TYPE_INVALID";
    if(probing){
     const safeOrigin=(value)=>{try{const u=new URL(value);return ["http:","https:"].includes(u.protocol)&&!u.username&&!u.password?u.origin:"invalid";}catch{return value==="null"?"null":"missing-or-invalid";}};
     console.info("Identity probe rejected: "+reason+" | received="+safeOrigin(req.headers.origin)+" | expected="+safeOrigin(allowedOrigin));
@@ -41,7 +42,8 @@ if(process.argv[1]&&new URL(import.meta.url).pathname===process.argv[1]){
  const port=Number(process.env.PORT||8080);
  const origin=process.env.BEYOND_PREVIEW_ORIGIN||"http://localhost:"+port;
  const identityProbe=process.env.BEYOND_IDENTITY_PROBE==="1"&&new URL(origin).protocol==="https:";
- const server=createRegistrationServer({origin,store:null,identityProbe});
+ const probeProxyOrigin=identityProbe&&process.env.BEYOND_PROBE_LOCAL_PROXY==="1"&&port===8080&&new URL(origin).hostname===process.env.CODESPACE_NAME+"-8080.app.github.dev"?"http://localhost:8080":null;
+ const server=createRegistrationServer({origin,store:null,identityProbe,probeProxyOrigin});
  server.requestTimeout=15000;server.headersTimeout=10000;
  server.listen(port,"127.0.0.1",()=>console.log("Preview; enrollment and payments disabled. Identity probe: "+identityProbe));
 }
