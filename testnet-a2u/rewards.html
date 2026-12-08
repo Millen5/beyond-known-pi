@@ -4,17 +4,27 @@ const consent=document.getElementById("consent"),button=document.getElementById(
 consent.addEventListener("change",()=>button.disabled=!consent.checked);
 button.addEventListener("click",async()=>{
  button.disabled=true;
+ let stage="SDK initialization";
  try{
- if(!window.Pi)throw Error("Pi SDK unavailable");
+ if(!window.Pi)throw Error("SDK unavailable");
  await Pi.init({version:"2.0",sandbox:true});
+ stage="Pi authentication";
+ status.textContent="Requesting Pi authentication...";
  let incomplete=false;
  const auth=await Pi.authenticate(["username","payments","wallet_address"],()=>{incomplete=true});
- if(incomplete)throw Error("Unresolved payment; contact operator");
- if(!auth?.accessToken)throw Error("Authentication unavailable");
- const response=await fetch("./api/register",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({accessToken:auth.accessToken,consent:true}),credentials:"same-origin",redirect:"error"});
- if(!response.ok)throw Error("Registration unavailable");
+ if(incomplete){status.textContent="An incomplete payment requires operator review. No payment submitted.";return;}
+ if(!auth?.accessToken||!auth?.user?.uid)throw Error("Missing authentication result");
+ status.textContent="Pi SDK sign-in succeeded. Checking registration availability...";
+ stage="Registration availability";
+ const health=await fetch("/health",{cache:"no-store",redirect:"error"});
+ if(!health.ok)throw Error("Health unavailable");
+ const state=await health.json();
+ if(state.enrollmentEnabled!==true){status.textContent="Pi SDK sign-in succeeded. Registration is disabled for testing. No identity sent to our backend and no payment sent.";return;}
+ stage="Server registration";
+ const response=await fetch("/api/register",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({accessToken:auth.accessToken,consent:true}),credentials:"same-origin",redirect:"error"});
+ if(!response.ok){status.textContent="Pi SDK sign-in succeeded. Server registration rejected (HTTP "+response.status+"). No payment sent.";return;}
  status.textContent="Registration received. No payment has been sent.";
- }catch{status.textContent="Registration not completed. Open the configured Testnet app and contact the operator if this continues."}
+ }catch{status.textContent=stage+" failed. No payment sent. Contact the operator.";}
  finally{button.disabled=!consent.checked}
 });
 </script></body></html>
