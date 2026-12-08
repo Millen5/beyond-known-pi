@@ -2,7 +2,8 @@ import http from "node:http";
 import {readFileSync} from "node:fs";
 import {verifyEnrollment,verifyIdentity,enrollmentReasons} from "./enrollment.mjs";
 import {openRegistrationStore} from "./registration-store.mjs";
-export function createRegistrationServer({store,origin,verify=verifyEnrollment,probeVerify=verify===verifyEnrollment?verifyIdentity:verify,liveEnrollment=false,identityProbe=false,probeProxyOrigin=null}){
+export function createRegistrationServer({store,origin,verify=verifyEnrollment,probeVerify=verify===verifyEnrollment?verifyIdentity:verify,liveEnrollment=false,identityProbe=false,probeProxyOrigin=null,pendingStore=null,pendingEnrollment=false,pendingVerify=verifyIdentity}){
+ if(pendingEnrollment&&(!pendingStore||typeof pendingStore.registerPending!=="function"||new URL(origin).protocol!=="https:"))throw Error("Pending enrollment requires private store and HTTPS origin");
  const page=readFileSync(new URL("./rewards.html",import.meta.url));
  const allowedOrigin=new URL(origin).origin;
  let active=0;
@@ -12,10 +13,11 @@ export function createRegistrationServer({store,origin,verify=verifyEnrollment,p
   let pathname;
   try { pathname=new URL(req.url,"http://localhost").pathname; } catch { return reply(400,{error:"Invalid URL"}); }
   if(req.method==="GET"&&pathname==="/"){res.writeHead(200,{"Content-Type":"text/html; charset=utf-8"});return res.end(page);}
-  if(req.method==="GET"&&pathname==="/health")return reply(200,{ok:true,mode:"registration-only",enrollmentEnabled:liveEnrollment,identityProbeEnabled:identityProbe,paymentsEnabled:false});
+  if(req.method==="GET"&&pathname==="/health")return reply(200,{ok:true,mode:"registration-only",enrollmentEnabled:liveEnrollment,identityProbeEnabled:identityProbe,pendingEnrollmentEnabled:pendingEnrollment,paymentsEnabled:false});
   const probing=pathname==="/api/verify-identity";
-  if(req.method!=="POST"||(!probing&&pathname!=="/api/register"))return reply(404,{error:"Not found"});
-  if(probing?!identityProbe:!liveEnrollment)return reply(503,{error:"Enrollment not enabled"});
+  const pending=pathname==="/api/register-pending";
+  if(req.method!=="POST"||(!probing&&!pending&&pathname!=="/api/register"))return reply(404,{error:"Not found"});
+  if(probing?!identityProbe:pending?!pendingEnrollment:!liveEnrollment)return reply(503,{error:"Enrollment not enabled"});
   const originAccepted=req.headers.origin===allowedOrigin||(probing&&identityProbe&&probeProxyOrigin!==null&&req.headers.origin===probeProxyOrigin);
   if(!originAccepted||!/^application\/json(?:;|$)/i.test(req.headers["content-type"]||"")){
    const reason=!originAccepted?(req.headers.origin===undefined?"ORIGIN_MISSING":req.headers.origin==="null"?"ORIGIN_NULL":"ORIGIN_MISMATCH"):"CONTENT_TYPE_INVALID";
@@ -29,7 +31,14 @@ export function createRegistrationServer({store,origin,verify=verifyEnrollment,p
   active++;
   try{
    let body="";for await(const chunk of req){body+=chunk.toString();if(Buffer.byteLength(body)>12000){reply(413,{error:"Request too large"});return;}}
-   const identity=await (probing?probeVerify:verify)(JSON.parse(body));
+   const input=JSON.parse(body);
+   if(pending){
+    const identity=await pendingVerify({accessToken:input.accessToken,consent:input.consent});
+    const result=pendingStore.registerPending({verifiedUid:identity.uid,claimedWallet:input.claimedWallet,invite:input.invite,consent:input.consent});
+    if(result.registeredPending!==true)throw Error("Pending intake rejected");
+    return reply(200,{registeredPending:true,walletVerified:false,paymentEnabled:false});
+   }
+   const identity=await (probing?probeVerify:verify)(input);
    if(probing)return reply(200,{verified:true,walletPresent:!!identity.wallet,persisted:false});
    store.register(identity);return reply(200,{registered:true});
   }catch(e){const reason=enrollmentReasons.includes(e?.message)?e.message:"INVALID_REQUEST";return reply(400,{error:"Registration could not be verified",...(probing?{reason}:{})});}
