@@ -46,3 +46,11 @@ test("pending intake is opt-in, verifies UID independently and never enables pay
 test("pending route is disabled by default",async()=>{
  const s=createRegistrationServer({origin:"https://preview.example"});await new Promise(r=>s.listen(0,"127.0.0.1",r));try{assert.equal((await fetch("http://127.0.0.1:"+s.address().port+"/api/register-pending",{method:"POST"})).status,503);}finally{await new Promise(r=>s.close(r));}
 });
+
+test("pending proxy requires explicit opt-in and custom header; payment remains unavailable",async()=>{
+ const origin="https://preview.example",proxy="http://localhost:8080";let writes=0;
+ const s=createRegistrationServer({origin,pendingEnrollment:true,pendingProxyOrigin:proxy,pendingStore:{registerPending(){writes++;return {registeredPending:true}}},pendingVerify:async()=>({uid:"mock"})});
+ await new Promise(r=>s.listen(0,"127.0.0.1",r));const url="http://127.0.0.1:"+s.address().port;
+ const post=(p,o,custom)=>fetch(url+p,{method:"POST",headers:{origin:o,"content-type":"application/json",...(custom?{"x-beyond-registration":"v1"}:{})},body:JSON.stringify({accessToken:"mock",consent:true,claimedWallet:"mock",invite:"mock"})});
+ try{assert.equal((await post("/api/register-pending",proxy,false)).status,403);assert.equal((await post("/api/register-pending","https://other.example",true)).status,403);assert.equal((await post("/api/register-pending",proxy,true)).status,200);assert.equal(writes,1);assert.equal((await post("/api/register",proxy,true)).status,503);assert.equal((await post("/api/pay",proxy,true)).status,404);assert.equal((await fetch(url+"/api/register-pending",{method:"OPTIONS",headers:{origin:"https://other.example","access-control-request-method":"POST","access-control-request-headers":"x-beyond-registration"}})).headers.get("access-control-allow-origin"),null);}finally{await new Promise(r=>s.close(r));}
+});
