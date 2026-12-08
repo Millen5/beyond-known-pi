@@ -26,7 +26,7 @@ button.addEventListener("click",async()=>{
  const wallet=claimedWallet.value.trim(),code=invite.value;
  if(!/^G[A-Z2-7]{55}$/.test(wallet)||code.length<32||code.length>256){status.textContent="Enter your public Testnet wallet address and private invitation code, then sign in again. Never enter a wallet passphrase.";return;}
  stage="Pending registration";
- const response=await fetch("/api/register-pending",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({accessToken:auth.accessToken,consent:consent.checked,claimedWallet:wallet,invite:code}),credentials:"same-origin",redirect:"error"});
+ const response=await fetch("/api/register-pending",{method:"POST",headers:{"Content-Type":"application/json","X-Beyond-Registration":"v1"},body:JSON.stringify({accessToken:auth.accessToken,consent:consent.checked,claimedWallet:wallet,invite:code}),credentials:"same-origin",redirect:"error"});
  invite.value="";
  if(!response.ok){status.textContent="Pending registration rejected (HTTP "+response.status+"). No payment sent.";return;}
  const result=await response.json();
