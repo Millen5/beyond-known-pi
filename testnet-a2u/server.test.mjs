@@ -26,3 +26,23 @@ test("explicit localhost proxy exception applies only to identity probe",async()
  const post=(path,source)=>fetch(url+path,{method:"POST",headers:{origin:source,"content-type":"application/json"},body:JSON.stringify({accessToken:"mock",consent:true})});
  try{assert.equal((await post("/api/verify-identity",proxy)).status,200);assert.equal((await post("/api/verify-identity","http://localhost:8081")).status,403);assert.equal((await post("/api/verify-identity","null")).status,403);assert.equal((await post("/api/register",proxy)).status,403);assert.equal(calls,1);}finally{await new Promise(r=>s.close(r));}
 });
+
+test("pending intake is opt-in, verifies UID independently and never enables payment",async()=>{
+ const origin="https://preview.example",proxy="http://localhost:8080";let calls=0;const captured=[];
+ const store={registerPending(input){captured.push(input);return {registeredPending:true}}};
+ assert.throws(()=>createRegistrationServer({origin,pendingEnrollment:true}));
+ const s=createRegistrationServer({origin,identityProbe:true,probeProxyOrigin:proxy,pendingStore:store,pendingEnrollment:true,pendingVerify:async({accessToken,consent})=>{calls++;if(accessToken!=="mock"||consent!==true)throw Error("Rejected");return {uid:"verified-mock"};}});
+ await new Promise(r=>s.listen(0,"127.0.0.1",r));const url="http://127.0.0.1:"+s.address().port;
+ const input={uid:"untrusted",accessToken:"mock",consent:true,claimedWallet:"G"+"B".repeat(55),invite:"mock-invite-"+"x".repeat(32)};
+ const post=(path,source,body=input)=>fetch(url+path,{method:"POST",headers:{origin:source,"content-type":"application/json"},body:JSON.stringify(body)});
+ try{
+ const health=await(await fetch(url+"/health")).json();assert.equal(health.pendingEnrollmentEnabled,true);assert.equal(health.paymentsEnabled,false);assert.equal(health.enrollmentEnabled,false);
+ assert.equal((await post("/api/register-pending",proxy)).status,403);assert.equal(calls,0);
+ assert.equal((await post("/api/register-pending",origin,{...input,accessToken:"invalid"})).status,400);assert.equal(captured.length,0);
+ const response=await post("/api/register-pending",origin);assert.equal(response.status,200);assert.deepEqual(await response.json(),{registeredPending:true,walletVerified:false,paymentEnabled:false});assert.deepEqual(captured,[{verifiedUid:"verified-mock",claimedWallet:input.claimedWallet,invite:input.invite,consent:true}]);
+ assert.equal((await post("/api/register",origin)).status,503);assert.equal((await post("/api/pay",origin)).status,404);
+ }finally{await new Promise(r=>s.close(r));}
+});
+test("pending route is disabled by default",async()=>{
+ const s=createRegistrationServer({origin:"https://preview.example"});await new Promise(r=>s.listen(0,"127.0.0.1",r));try{assert.equal((await fetch("http://127.0.0.1:"+s.address().port+"/api/register-pending",{method:"POST"})).status,503);}finally{await new Promise(r=>s.close(r));}
+});
