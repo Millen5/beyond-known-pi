@@ -1,6 +1,6 @@
 import http from "node:http";
 import {readFileSync} from "node:fs";
-import {verifyEnrollment} from "./enrollment.mjs";
+import {verifyEnrollment,enrollmentReasons} from "./enrollment.mjs";
 import {openRegistrationStore} from "./registration-store.mjs";
 export function createRegistrationServer({store,origin,verify=verifyEnrollment,liveEnrollment=false,identityProbe=false,probeProxyOrigin=null}){
  const page=readFileSync(new URL("./rewards.html",import.meta.url));
@@ -32,7 +32,7 @@ export function createRegistrationServer({store,origin,verify=verifyEnrollment,l
    const identity=await verify(JSON.parse(body));
    if(probing)return reply(200,{verified:true,walletPresent:true,persisted:false});
    store.register(identity);return reply(200,{registered:true});
-  }catch{return reply(400,{error:"Registration could not be verified"});}
+  }catch(e){const reason=enrollmentReasons.includes(e?.message)?e.message:"INVALID_REQUEST";return reply(400,{error:"Registration could not be verified",...(probing?{reason}:{})});}
   finally{active--;}
  });
 }
