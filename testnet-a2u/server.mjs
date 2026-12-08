@@ -9,9 +9,11 @@ export function createRegistrationServer({store,origin,verify=verifyEnrollment,l
  return http.createServer(async(req,res)=>{
   res.setHeader("Cache-Control","no-store");res.setHeader("X-Content-Type-Options","nosniff");res.setHeader("Referrer-Policy","no-referrer");
   const reply=(status,body)=>{res.writeHead(status,{"Content-Type":"application/json"});res.end(JSON.stringify(body));};
-  if(req.method==="GET"&&req.url==="/"){res.writeHead(200,{"Content-Type":"text/html; charset=utf-8"});return res.end(page);}
-  if(req.method==="GET"&&req.url==="/health")return reply(200,{ok:true,mode:"registration-only",enrollmentEnabled:liveEnrollment,paymentsEnabled:false});
-  if(req.method!=="POST"||req.url!=="/api/register")return reply(404,{error:"Not found"});
+  let pathname;
+  try { pathname=new URL(req.url,"http://localhost").pathname; } catch { return reply(400,{error:"Invalid URL"}); }
+  if(req.method==="GET"&&pathname==="/"){res.writeHead(200,{"Content-Type":"text/html; charset=utf-8"});return res.end(page);}
+  if(req.method==="GET"&&pathname==="/health")return reply(200,{ok:true,mode:"registration-only",enrollmentEnabled:liveEnrollment,paymentsEnabled:false});
+  if(req.method!=="POST"||pathname!=="/api/register")return reply(404,{error:"Not found"});
   if(!liveEnrollment)return reply(503,{error:"Enrollment not enabled"});
   if(req.headers.origin!==allowedOrigin||!/^application\/json(?:;|$)/i.test(req.headers["content-type"]||""))return reply(403,{error:"Request rejected"});
   if(active>=3)return reply(429,{error:"Try later"});
