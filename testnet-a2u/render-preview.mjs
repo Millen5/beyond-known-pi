@@ -2,6 +2,7 @@
 import {readFileSync} from "node:fs";
 import {pathToFileURL} from "node:url";
 import {createRegistrationServer} from "./server.mjs";
+import {createOperatorHandler} from "./operator-preflight.mjs";
 import {createPostgresCandidateStore} from "./postgres-candidate-store.mjs";
 
 export const RENDER_ORIGIN="https://beyond-rewards-testnet.onrender.com";
@@ -91,8 +92,8 @@ document.head.appendChild(sdk);
 })();
 </script></body></html>`;
 
-export function createRenderRegistrationServer({pendingStore,pendingVerify,origin=RENDER_ORIGIN,validationKey=null}={}){
- return createRegistrationServer({origin,pendingEnrollment:true,pendingStore,pendingVerify,pageOverride:registrationPage,validationKey});
+export function createRenderRegistrationServer({pendingStore,pendingVerify,origin=RENDER_ORIGIN,validationKey=null,operatorHandler=null}={}){
+ return createRegistrationServer({origin,pendingEnrollment:true,pendingStore,pendingVerify,pageOverride:registrationPage,validationKey,operatorHandler});
 }
 
 export async function start(){
@@ -113,7 +114,8 @@ export async function start(){
   console.log("Database ready; invitations=5 registrations="+await pendingStore.count());
   let validationKey=null;
   try{const key=readFileSync(new URL("../validation-key.txt",import.meta.url),"utf8");if(/^[a-fA-F0-9]{128}\s*$/.test(key))validationKey=key;}catch{}
-  server=createRenderRegistrationServer({pendingStore,validationKey});
+  const operatorHandler=createOperatorHandler({origin:RENDER_ORIGIN,counts:async()=>({registered:Number(await pendingStore.count())})});
+  server=createRenderRegistrationServer({pendingStore,validationKey,operatorHandler});
   server.requestTimeout=25000;server.headersTimeout=10000;
   await new Promise((resolve,reject)=>{server.once("error",reject);server.listen(Number(process.env.PORT||10000),"0.0.0.0",resolve);});
   console.log("Invite-only registration online; payments disabled.");
