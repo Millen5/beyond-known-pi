@@ -115,7 +115,7 @@ export async function start(){
   console.log("Database ready; invitations=5 registrations="+await pendingStore.count());
   let validationKey=null;
   try{const key=readFileSync(new URL("../validation-key.txt",import.meta.url),"utf8");if(/^[a-fA-F0-9]{128}\s*$/.test(key))validationKey=key;}catch{}
-  const readOnly=createOperatorHandler({origin:RENDER_ORIGIN,counts:async()=>({registered:Number(await pendingStore.count()),ledger:await createPgLedger(pool).summary()})});
+  const readOnly=createOperatorHandler({origin:RENDER_ORIGIN,counts:async()=>({registered:Number(await pendingStore.count()),ledger:await createPgLedger(pool).summary()}),blockedPlan:async()=>(await pool.query("SELECT slot,uid,wallet,source,network,amount,payment_id FROM beyond_rewards.a2u_testnet_ledger WHERE state='blocked' AND payment_id IS NOT NULL ORDER BY slot LIMIT 1")).rows[0]});
   const execute=createExecutionHandler({origin:RENDER_ORIGIN,pool});
   const operatorHandler=(req,res,path)=>path==="/api/operator/pay-one"?execute(req,res,path):readOnly(req,res,path);
   server=createRenderRegistrationServer({pendingStore,validationKey,operatorHandler});
