@@ -2,9 +2,9 @@ import http from "node:http";
 import {readFileSync} from "node:fs";
 import {verifyEnrollment,verifyIdentity,enrollmentReasons} from "./enrollment.mjs";
 import {openRegistrationStore} from "./registration-store.mjs";
-export function createRegistrationServer({store,origin,verify=verifyEnrollment,probeVerify=verify===verifyEnrollment?verifyIdentity:verify,liveEnrollment=false,identityProbe=false,probeProxyOrigin=null,pendingStore=null,pendingEnrollment=false,pendingVerify=verifyIdentity,pendingProxyOrigin=null}){
+export function createRegistrationServer({store,origin,verify=verifyEnrollment,probeVerify=verify===verifyEnrollment?verifyIdentity:verify,liveEnrollment=false,identityProbe=false,probeProxyOrigin=null,pendingStore=null,pendingEnrollment=false,pendingVerify=verifyIdentity,pendingProxyOrigin=null,pageOverride=null,validationKey=null}){
  if(pendingEnrollment&&(!pendingStore||typeof pendingStore.registerPending!=="function"||new URL(origin).protocol!=="https:"))throw Error("Pending enrollment requires private store and HTTPS origin");
- const page=readFileSync(new URL("./rewards.html",import.meta.url));
+ const page=pageOverride??readFileSync(new URL("./rewards.html",import.meta.url));
  const allowedOrigin=new URL(origin).origin;
  let active=0;
  return http.createServer(async(req,res)=>{
@@ -13,6 +13,7 @@ export function createRegistrationServer({store,origin,verify=verifyEnrollment,p
   let pathname;
   try { pathname=new URL(req.url,"http://localhost").pathname; } catch { return reply(400,{error:"Invalid URL"}); }
   if(req.method==="GET"&&pathname==="/"){res.writeHead(200,{"Content-Type":"text/html; charset=utf-8"});return res.end(page);}
+  if(req.method==="GET"&&pathname==="/validation-key.txt"&&typeof validationKey==="string"&&validationKey.length>0){res.writeHead(200,{"Content-Type":"text/plain; charset=utf-8"});return res.end(validationKey);}
   if(req.method==="GET"&&pathname==="/health")return reply(200,{ok:true,mode:"registration-only",enrollmentEnabled:liveEnrollment,identityProbeEnabled:identityProbe,pendingEnrollmentEnabled:pendingEnrollment,paymentsEnabled:false});
   const probing=pathname==="/api/verify-identity";
   const pending=pathname==="/api/register-pending";
