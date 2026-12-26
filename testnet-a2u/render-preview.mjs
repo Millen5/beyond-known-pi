@@ -1,39 +1,129 @@
-// Public migration preview: read-only database check, no authentication or payments.
-import http from "node:http";
-const page="<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"referrer\" content=\"no-referrer\"><title>Beyond Rewards Testnet</title><script src=\"https://sdk.minepi.com/pi-sdk.js\"></script><style>body{font:16px system-ui;background:#141329;color:#fff;padding:24px}main{max-width:480px;margin:8vh auto;border:1px solid #605678;border-radius:20px;padding:26px}h1{color:#e2c78a}small{color:#c7c1d7}button{padding:14px;width:100%;border:0;border-radius:8px;background:#e2c78a;color:#17152b;font-weight:bold}button:disabled{opacity:.5}</style></head><body><main><small>BEYOND THE KNOWN · TESTNET ONLY</small><h1>Beyond Rewards</h1><p>Operator-only Pi Browser sign-in check. Registration and payments are disabled.</p><p>Use only after verifying the dedicated Testnet app and its registered URL in the Pi Developer Portal.</p><label><input type=\"checkbox\" id=\"confirm\"> I have verified the Testnet app configuration.</label><p><button id=\"signin\" disabled>Test Pi Sign-In</button></p><p id=\"status\" role=\"status\" aria-live=\"polite\">No sign-in attempted.</p><small>No identity is sent to our server. No wallet passphrase or payment is requested.</small></main><script>const c=document.getElementById(\"confirm\"),b=document.getElementById(\"signin\"),s=document.getElementById(\"status\");c.onchange=()=>b.disabled=!c.checked;b.onclick=async()=>{b.disabled=true;try{if(!c.checked||!window.Pi)throw Error(\"Unavailable\");await Pi.init({version:\"2.0\",sandbox:false});let incomplete=false;const a=await Pi.authenticate([\"username\"],()=>{incomplete=true});s.textContent=incomplete?\"Incomplete payment detected. No payment action taken.\":a?.user?.uid&&a?.accessToken?\"Pi SDK sign-in succeeded. No registration stored or payment sent.\":\"Pi sign-in response incomplete.\";}catch{s.textContent=\"Pi sign-in failed. Check the registered Testnet URL and Pi Browser session.\";}finally{b.disabled=!c.checked;}};</script></body></html>";
-const server=http.createServer((req,res)=>{
- res.setHeader("Cache-Control","no-store");res.setHeader("X-Content-Type-Options","nosniff");res.setHeader("Referrer-Policy","no-referrer");
- const path=new URL(req.url,"http://localhost").pathname;
- if(req.method==="GET"&&path==="/health"){res.writeHead(200,{"Content-Type":"application/json"});return res.end(JSON.stringify({ok:true,mode:"migration-preview",pendingEnrollmentEnabled:false,paymentsEnabled:false}));}
- if(req.method==="GET"&&path==="/"){res.writeHead(200,{"Content-Type":"text/html; charset=utf-8"});return res.end(page);}
- res.writeHead(404);res.end("Not found");
-});
-server.listen(Number(process.env.PORT||10000),"0.0.0.0",()=>console.log("Migration preview online; registration and payments disabled."));
+// Invite-only pending Testnet registration. No payment endpoint or wallet signer.
+import {readFileSync} from "node:fs";
+import {pathToFileURL} from "node:url";
+import {createRegistrationServer} from "./server.mjs";
+import {createPostgresCandidateStore} from "./postgres-candidate-store.mjs";
 
-// Read-only database probe. Never print the connection string or raw driver errors.
-async function probeDatabase(){
- let pool;
+export const RENDER_ORIGIN="https://beyond-rewards-testnet.onrender.com";
+export const registrationPage=`<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Beyond Rewards – Testnet</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,-apple-system,sans-serif;background:#141329;color:#f5f2ff}
+*{box-sizing:border-box}body{margin:0;padding:24px;min-height:100vh}main{max-width:480px;margin:4vh auto;padding:24px;border:1px solid #605678;border-radius:20px;background:#18162d}h1{font-size:32px;color:#e2c78a;margin:12px 0 8px}p{line-height:1.5}small,.muted{color:#c7c1d7;font-size:13px;line-height:1.5}fieldset{border:0;padding:0;margin:24px 0 18px;min-width:0}label.field{display:block;font-size:14px;font-weight:650;margin-top:16px}input[type=text],input[type=password]{display:block;width:100%;padding:15px;margin-top:7px;border:1px solid #605678;background:#100f20;color:#fff;border-radius:10px;font:16px system-ui}input:focus{outline:2px solid #e2c78a;outline-offset:2px}label.consent{display:flex;gap:10px;align-items:flex-start;font-size:14px;line-height:1.5}input[type=checkbox]{accent-color:#e2c78a;width:20px;height:20px;flex:none}button{display:block;width:100%;padding:16px;border:0;border-radius:10px;background:#e2c78a;color:#17152b;font-size:16px;font-weight:700;margin:20px 0 12px}button:disabled{opacity:.55}#status{padding:12px;border-radius:8px;background:#24213c;overflow-wrap:anywhere;font-size:14px;line-height:1.5}#status[data-kind=error]{border:1px solid #cf817c}#status[data-kind=success]{border:1px solid #70bc9c}[hidden]{display:none!important}
+</style></head><body><main>
+<small>BEYOND THE KNOWN · PI TESTNET ONLY</small><h1>Beyond Rewards</h1>
+<p id="intro">Invitation-only registration for voluntary Pi Testnet testing.</p>
+<form id="register" novalidate>
+<fieldset id="fields">
+<label class="field" for="claimedWallet">Testnet public wallet address</label>
+<input id="claimedWallet" name="claimedWallet" type="text" placeholder="Enter your public wallet address" maxlength="56" autocomplete="off" autocapitalize="characters" spellcheck="false">
+<label class="field" for="invite">Private invitation code</label>
+<input id="invite" name="invite" type="password" placeholder="Enter your invitation code" pattern="[a-f0-9]{48}" maxlength="48" autocomplete="off" autocapitalize="none" spellcheck="false">
+</fieldset>
+<label class="consent"><input id="consent" type="checkbox"><span id="consentText">I consent to sharing my Pi identity and public Testnet wallet address with the campaign operator for this test.</span></label>
+<button id="signin" type="submit" disabled>Sign in with Pi</button>
+</form>
+<p id="status" role="status" aria-live="polite">Connecting to Pi SDK…</p>
+<small id="privacy">Open this page inside Pi Browser. No transfer, wallet passphrase or payment is requested. Registration does not prove wallet ownership.</small>
+</main><script>
+(function(){
+"use strict";
+const form=document.getElementById("register"),consent=document.getElementById("consent"),button=document.getElementById("signin"),status=document.getElementById("status");
+const walletField=document.getElementById("claimedWallet"),inviteField=document.getElementById("invite");
+const testOnly=new URLSearchParams(location.search).get("test")==="1";
+let ready=false,busy=false,finished=false;
+function show(message,kind){status.textContent=message;status.dataset.kind=kind||"";}
+function sync(){button.disabled=!ready||busy||finished||!consent.checked;}
+function timed(promise,ms,label){let timer;return Promise.race([Promise.resolve(promise),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error(label)),ms);})]).finally(()=>clearTimeout(timer));}
+if(testOnly){
+ document.getElementById("fields").hidden=true;
+ document.getElementById("intro").textContent="Operator-only Pi sign-in test. No registration will be stored.";
+ document.getElementById("consentText").textContent="I am testing the registered Testnet app.";
+ document.getElementById("privacy").textContent="No identity is sent to our backend. No wallet passphrase or payment is requested.";
+ button.textContent="Test Pi Sign-In";
+}
+consent.addEventListener("change",sync);
+form.addEventListener("submit",async function(e){
+ e.preventDefault();if(!ready||busy||finished||!consent.checked)return;
+ const wallet=walletField.value.trim().toUpperCase(),code=inviteField.value.trim().toLowerCase();
+ if(!testOnly&&!/^G[A-Z2-7]{55}$/.test(wallet)){show("Enter your 56-character public Testnet wallet address.","error");walletField.focus();return;}
+ if(!testOnly&&!/^[a-f0-9]{48}$/.test(code)){show("Enter the private invitation code supplied by the operator.","error");inviteField.focus();return;}
+ busy=true;sync();show("Waiting for Pi Browser authorization…");
+ let stage="Pi authentication";
  try{
-  const url=new URL(process.env.DATABASE_URL||"");
-  if(!["postgres:","postgresql:"].includes(url.protocol)||!/^ep-young-art-bhiz9zv6(?:-pooler)?\.[a-z0-9.-]+\.neon\.tech$/.test(url.hostname)||!url.username||!url.password)throw Error("Unexpected database endpoint");
-  url.searchParams.delete("sslcert");url.searchParams.delete("sslkey");url.searchParams.delete("sslrootcert");url.searchParams.delete("uselibpqcompat");url.searchParams.set("sslmode","verify-full");
-  const {default:pg}=await import("pg");
-  pool=new pg.Pool({connectionString:url.toString(),max:1,connectionTimeoutMillis:10000,query_timeout:10000});
-  const client=await pool.connect();
-  try{
-   await client.query("BEGIN READ ONLY");
-   await client.query("SELECT 1");
-   const r=await client.query("SELECT to_regclass('beyond_rewards.invitations') IS NOT NULL AS invitations, to_regclass('beyond_rewards.pending_candidates') IS NOT NULL AS candidates");
-   const ready=r.rows[0].invitations&&r.rows[0].candidates;
-   if(ready){
-    const n=await client.query("SELECT (SELECT count(*) FROM beyond_rewards.invitations)::int AS invitations,(SELECT count(*) FROM beyond_rewards.pending_candidates)::int AS registrations");
-    console.log("Database connected; invitations="+n.rows[0].invitations+" registrations="+n.rows[0].registrations);
-   }else console.log("Database connected; migration schema pending.");
-   await client.query("ROLLBACK");
-  }finally{client.release();}
- }catch(e){console.warn("Database connection probe failed; verify driver, endpoint and credentials (details suppressed).");}
- finally{if(pool)await pool.end().catch(()=>{});}
+  let incomplete=false;
+  const auth=await timed(window.Pi.authenticate(["username"],()=>{incomplete=true;}),75000,"Pi authentication timed out");
+  if(incomplete){show("An incomplete payment requires review. Nothing was submitted.","error");return;}
+  if(!auth||typeof auth.accessToken!=="string"||!auth.user||!auth.user.uid)throw new Error("Incomplete authentication");
+  if(!consent.checked){show("Consent withdrawn. Nothing was submitted.","error");return;}
+  if(testOnly){show("Pi sign-in succeeded. No registration was stored.","success");finished=true;return;}
+  stage="Registration";
+  show("Pi sign-in succeeded. Saving your registration…");
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),20000);
+  let response;
+  try{response=await fetch("/api/register-pending",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",redirect:"error",signal:controller.signal,body:JSON.stringify({accessToken:auth.accessToken,consent:true,claimedWallet:wallet,invite:code})});}
+  finally{clearTimeout(timer);}
+  if(!response.ok){show(response.status===429?"Too many requests. Please wait and retry.":"Registration could not be verified. Check your invitation code and wallet address, then retry.","error");return;}
+  const result=await response.json();
+  if(result.registeredPending!==true||result.paymentEnabled!==false)throw new Error("Unexpected response");
+  inviteField.value="";finished=true;
+  show("Registration received successfully. Wallet verification is pending. No payment was sent.","success");
+ }catch(e){
+  const timedOut=e&&e.message==="Pi authentication timed out";
+  show(timedOut?"Pi Browser did not respond. Reload this page in Pi Browser and retry.":stage==="Pi authentication"?"Pi sign-in failed. Check that you opened the registered Testnet app in Pi Browser.":"Registration did not finish. Check your connection and retry.","error");
+  if(timedOut)finished=true;
+ }finally{busy=false;sync();}
+});
+const sdk=document.createElement("script");
+sdk.src="https://sdk.minepi.com/pi-sdk.js";
+const loadTimer=setTimeout(()=>{if(!ready)show("Pi SDK is not responding. Open this page in Pi Browser and reload.","error");},15000);
+sdk.onload=async function(){
+ clearTimeout(loadTimer);
+ try{
+  if(!window.Pi||typeof window.Pi.init!=="function")throw new Error("Pi SDK unavailable");
+  await timed(window.Pi.init({version:"2.0",sandbox:false}),12000,"Pi initialization timed out");
+  ready=true;show("Ready. "+(testOnly?"Confirm the test and sign in.":"Enter your wallet address and invitation code, then sign in."));sync();
+ }catch(e){show("Pi SDK initialization failed. Open the registered Testnet URL in Pi Browser and reload.","error");}
+};
+sdk.onerror=function(){clearTimeout(loadTimer);show("Could not load Pi SDK. Check your connection and reload inside Pi Browser.","error");};
+document.head.appendChild(sdk);
+})();
+</script></body></html>`;
+
+export function createRenderRegistrationServer({pendingStore,pendingVerify,origin=RENDER_ORIGIN,validationKey=null}={}){
+ return createRegistrationServer({origin,pendingEnrollment:true,pendingStore,pendingVerify,pageOverride:registrationPage,validationKey});
 }
 
-void probeDatabase();
-process.on("SIGTERM",()=>server.close(()=>process.exit(0)));
+export async function start(){
+ let pool,server;
+ try{
+  if(process.env.PI_TESTNET_WALLET_SECRET||process.env.PI_TESTNET_API_KEY)throw new Error("Payment credentials must not be present in the registration service");
+  const url=new URL(process.env.DATABASE_URL||"");
+  if(!["postgres:","postgresql:"].includes(url.protocol)||!/^ep-young-art-bhiz9zv6(?:-pooler)?\.[a-z0-9.-]+\.neon\.tech$/.test(url.hostname)||!url.username||!url.password)throw new Error("Unexpected database endpoint");
+  for(const key of ["sslcert","sslkey","sslrootcert","uselibpqcompat"])url.searchParams.delete(key);
+  url.searchParams.set("sslmode","verify-full");
+  const {default:pg}=await import("pg");
+  pool=new pg.Pool({connectionString:url.toString(),max:2,connectionTimeoutMillis:10000,query_timeout:10000,idleTimeoutMillis:20000});
+  pool.on("error",()=>console.warn("Idle database connection interrupted."));
+  const pendingStore=createPostgresCandidateStore(pool);
+  await pendingStore.ready();
+  const access=await pool.query("SELECT has_table_privilege(current_user,'beyond_rewards.invitations','SELECT') AND has_table_privilege(current_user,'beyond_rewards.pending_candidates','SELECT') AND has_table_privilege(current_user,'beyond_rewards.pending_candidates','INSERT') AND has_table_privilege(current_user,'beyond_rewards.pending_candidates','UPDATE') AS allowed");
+  if(access.rows[0]?.allowed!==true)throw new Error("Missing registration privileges");
+  console.log("Database ready; invitations=5 registrations="+await pendingStore.count());
+  let validationKey=null;
+  try{const key=readFileSync(new URL("../validation-key.txt",import.meta.url),"utf8");if(/^[a-fA-F0-9]{128}\s*$/.test(key))validationKey=key;}catch{}
+  server=createRenderRegistrationServer({pendingStore,validationKey});
+  server.requestTimeout=25000;server.headersTimeout=10000;
+  await new Promise((resolve,reject)=>{server.once("error",reject);server.listen(Number(process.env.PORT||10000),"0.0.0.0",resolve);});
+  console.log("Invite-only registration online; payments disabled.");
+  const shutdown=()=>server.close(()=>void pool.end().finally(()=>process.exit(0)));
+  process.once("SIGTERM",shutdown);process.once("SIGINT",shutdown);
+ }catch{
+  console.error("Registration startup failed; database readiness, endpoint, or configuration did not pass (details suppressed).");
+  if(server?.listening)server.close();
+  if(pool)await pool.end().catch(()=>{});
+  process.exitCode=1;
+ }
+}
+if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url)void start();
