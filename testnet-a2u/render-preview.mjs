@@ -3,6 +3,7 @@ import {readFileSync} from "node:fs";
 import {pathToFileURL} from "node:url";
 import {createRegistrationServer} from "./server.mjs";
 import {createExecutionHandler,createPgLedger} from "./a2u-execution.mjs";
+import {createCancellationHandler} from "./a2u-cancellation.mjs";
 import {createOperatorHandler} from "./operator-preflight.mjs";
 import {createPostgresCandidateStore} from "./postgres-candidate-store.mjs";
 
@@ -117,7 +118,8 @@ export async function start(){
   try{const key=readFileSync(new URL("../validation-key.txt",import.meta.url),"utf8");if(/^[a-fA-F0-9]{128}\s*$/.test(key))validationKey=key;}catch{}
   const readOnly=createOperatorHandler({origin:RENDER_ORIGIN,counts:async()=>({registered:Number(await pendingStore.count()),ledger:await createPgLedger(pool).summary()}),blockedPlan:async()=>(await pool.query("SELECT slot,uid,wallet,source,network,amount,payment_id FROM beyond_rewards.a2u_testnet_ledger WHERE state='blocked' AND payment_id IS NOT NULL ORDER BY slot LIMIT 1")).rows[0]});
   const execute=createExecutionHandler({origin:RENDER_ORIGIN,pool});
-  const operatorHandler=(req,res,path)=>path==="/api/operator/pay-one"?execute(req,res,path):readOnly(req,res,path);
+  const cancel=createCancellationHandler({origin:RENDER_ORIGIN,pool});
+  const operatorHandler=(req,res,path)=>path==="/api/operator/pay-one"?execute(req,res,path):path==="/api/operator/cancel-one"?cancel(req,res,path):readOnly(req,res,path);
   server=createRenderRegistrationServer({pendingStore,validationKey,operatorHandler});
   server.requestTimeout=25000;server.headersTimeout=10000;
   await new Promise((resolve,reject)=>{server.once("error",reject);server.listen(Number(process.env.PORT||10000),"0.0.0.0",resolve);});

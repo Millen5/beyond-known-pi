@@ -22,6 +22,7 @@ export function createPiClient(key,fetcher=fetch){
   async incomplete(){const d=await call("GET","/payments/incomplete_server_payments");if(!Array.isArray(d.incomplete_server_payments))deny("PI_RESPONSE_INVALID");return d.incomplete_server_payments;},
   create(plan){return call("POST","/payments",{payment:{uid:plan.uid,amount:1,memo:"Beyond Rewards Testnet",metadata:{campaign:CAMPAIGN,slot:plan.slot}}});},
   get(id){if(!paymentIdValid(id))deny("INVALID_PAYMENT_ID");return call("GET","/payments/"+encodeURIComponent(id));},
+  cancel(id){if(!paymentIdValid(id))deny("INVALID_PAYMENT_ID");return call("POST","/payments/"+encodeURIComponent(id)+"/cancel",{});},
   complete(id,txid){if(!paymentIdValid(id)||!hashValid(txid))deny("INVALID_PAYMENT_REFERENCE");return call("POST","/payments/"+encodeURIComponent(id)+"/complete",{txid});}
  };
 }
