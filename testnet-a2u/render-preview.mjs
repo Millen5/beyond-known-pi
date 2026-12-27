@@ -31,14 +31,15 @@ function setupPage(res){
  return true;
 }
 const secondWalletHash="9afb3038703b33d43158eae8d7babd1a9bc07e179fdb56bddca6645ba87f9403";
+const thirdWalletHash="1e6ec9f860f4f4685939c6b314abb4100bc50ec347e8e85ab7c9eade18c17590";
 export function firstPaymentPage(res,slot=1){
- if(slot!==1&&slot!==2)throw Error("Invalid slot");
- const recipient=slot===2?"GBDBJO…D6W6T":"GD7WLF…JCUGT";
+ if(![1,2,3].includes(slot))throw Error("Invalid slot");
+ const recipient=slot===3?"GCHJBG…XY7OR":slot===2?"GBDBJO…D6W6T":"GD7WLF…JCUGT";
  const nonce=randomBytes(20).toString("hex");
  res.writeHead(200,{"Content-Type":"text/html; charset=utf-8","X-Frame-Options":"DENY","Content-Security-Policy":"default-src 'none'; connect-src 'self'; script-src 'nonce-"+nonce+"'; style-src 'nonce-"+nonce+"'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"});
  res.end(`<!doctype html><html lang="sw"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Beyond • Pi Testnet</title>
  <style nonce="${nonce}">body{background:#101126;color:#fff;font:17px/1.5 system-ui;margin:8vh auto;padding:20px;max-width:420px}small,h1{color:#efd291}code{overflow-wrap:anywhere;display:block;background:#23253c;padding:14px;border-radius:12px}input,button{font:inherit;padding:14px;border-radius:10px;box-sizing:border-box}input[type=password],button{width:100%;margin:12px 0 20px}button{background:#efd291;color:#11132a;font-weight:bold}button:disabled{opacity:.5}</style>
- <small>BEYOND THE KNOWN · TESTNET</small><h1>Mshiriki wa ${slot===2?"pili":"kwanza"}</h1>
+ <small>BEYOND THE KNOWN · TESTNET</small><h1>Mshiriki wa ${slot===3?"tatu":slot===2?"pili":"kwanza"}</h1>
  <code>${recipient}</code><p>Kiasi <b>1 Test-Pi</b><br>Ada haitazidi 0.1 Test-Pi.</p>
  <label>PI_A2U_EXECUTION_TOKEN<input id="key" type="password" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
  <label><input id="ok" type="checkbox"> Nimethibitisha anwani na kiasi.</label>
@@ -183,12 +184,12 @@ export async function start(){
    const ledger=createPgLedger(db);
    return {...ledger,async preview(slot){
     const plan=await ledger.preview(slot);
-    if((slot===1||slot===2)&&createHash("sha256").update(plan.wallet).digest("hex")!==(slot===1?firstWalletHash:secondWalletHash))throw Error("Recipient changed");
+    if([1,2,3].includes(slot)&&createHash("sha256").update(plan.wallet).digest("hex")!==[null,firstWalletHash,secondWalletHash,thirdWalletHash][slot])throw Error("Recipient changed");
     return plan;
    }};
   }});
   const cancel=createCancellationHandler({origin:RENDER_ORIGIN,pool});
-  const operatorHandler=(req,res,path)=>path==="/operator/setup"&&req.method==="GET"?setupPage(res):path==="/operator/second"&&req.method==="GET"?firstPaymentPage(res,2):path==="/operator/first"&&req.method==="GET"?firstPaymentPage(res):path==="/api/operator/pay-one"?execute(req,res,path):path==="/api/operator/cancel-one"?cancel(req,res,path):readOnly(req,res,path);
+  const operatorHandler=(req,res,path)=>path==="/operator/setup"&&req.method==="GET"?setupPage(res):path==="/operator/third"&&req.method==="GET"?firstPaymentPage(res,3):path==="/operator/second"&&req.method==="GET"?firstPaymentPage(res,2):path==="/operator/first"&&req.method==="GET"?firstPaymentPage(res):path==="/api/operator/pay-one"?execute(req,res,path):path==="/api/operator/cancel-one"?cancel(req,res,path):readOnly(req,res,path);
   server=createRenderRegistrationServer({pendingStore,validationKey,operatorHandler});
   server.requestTimeout=25000;server.headersTimeout=10000;
   await new Promise((resolve,reject)=>{server.once("error",reject);server.listen(Number(process.env.PORT||10000),"0.0.0.0",resolve);});
