@@ -7,7 +7,7 @@ export async function verifyIdentity({accessToken,consent}={},fetcher=fetch){
  if(!r.ok)throw Error([401,403].includes(r.status)?"PI_API_TOKEN_REJECTED":"PI_API_HTTP_ERROR");
  let u;try{u=await r.json();}catch{throw Error("PI_API_INVALID_JSON");}
  if(typeof u?.uid!=="string"||!u.uid)throw Error("PI_UID_MISSING");
- return {uid:u.uid,wallet:typeof u.wallet_address==="string"&&/^G[A-Z2-7]{55}$/.test(u.wallet_address)?u.wallet_address:null,walletScopeGranted:Array.isArray(u.credentials?.scopes)&&u.credentials.scopes.includes("wallet_address"),walletInvalid:u.wallet_address!=null&&u.wallet_address!==""&&!(typeof u.wallet_address==="string"&&/^G[A-Z2-7]{55}$/.test(u.wallet_address))};
+ return {uid:u.uid,wallet:typeof u.wallet_address==="string"&&/^G[A-Z2-7]{55}$/.test(u.wallet_address)?u.wallet_address:null,walletScopeGranted:Array.isArray(u.credentials?.scopes)&&u.credentials.scopes.includes("wallet_address"),paymentsScopeGranted:Array.isArray(u.credentials?.scopes)&&u.credentials.scopes.includes("payments"),walletInvalid:u.wallet_address!=null&&u.wallet_address!==""&&!(typeof u.wallet_address==="string"&&/^G[A-Z2-7]{55}$/.test(u.wallet_address))};
 }
 export async function verifyEnrollment(input,fetcher=fetch){
  const identity=await verifyIdentity(input,fetcher);

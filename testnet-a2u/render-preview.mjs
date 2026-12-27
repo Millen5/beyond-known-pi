@@ -34,6 +34,7 @@ export const registrationPage=`<!doctype html>
 const form=document.getElementById("register"),consent=document.getElementById("consent"),button=document.getElementById("signin"),status=document.getElementById("status");
 const walletField=document.getElementById("claimedWallet"),inviteField=document.getElementById("invite");
 const testOnly=new URLSearchParams(location.search).get("test")==="1";
+const authorizeOnly=!testOnly&&new URLSearchParams(location.search).get("authorize")==="1";
 let ready=false,busy=false,finished=false;
 function show(message,kind){status.textContent=message;status.dataset.kind=kind||"";}
 function sync(){button.disabled=!ready||busy||finished||!consent.checked;}
@@ -45,17 +46,24 @@ if(testOnly){
  document.getElementById("privacy").textContent="No identity is sent to our backend. No wallet passphrase or payment is requested.";
  button.textContent="Test Pi Sign-In";
 }
+if(authorizeOnly){
+ document.getElementById("fields").hidden=true;
+ document.getElementById("intro").textContent="Previously registered? Grant Pi permission to receive a 1 Test-Pi test payment using the same Pi account.";
+ document.getElementById("consentText").textContent="I consent to allowing Beyond Rewards to use Pi payment and public wallet permissions solely for this voluntary Testnet receipt.";
+ document.getElementById("privacy").textContent="No payment from you is requested. Never enter a wallet passphrase. No invitation code or new registration is required.";
+ button.textContent="Authorize Testnet receipt";
+}
 consent.addEventListener("change",sync);
 form.addEventListener("submit",async function(e){
  e.preventDefault();if(!ready||busy||finished||!consent.checked)return;
  const wallet=walletField.value.trim().toUpperCase(),code=inviteField.value.trim().toLowerCase();
- if(!testOnly&&!/^G[A-Z2-7]{55}$/.test(wallet)){show("Enter your 56-character public Testnet wallet address.","error");walletField.focus();return;}
- if(!testOnly&&!/^[a-f0-9]{48}$/.test(code)){show("Enter the private invitation code supplied by the operator.","error");inviteField.focus();return;}
+ if(!testOnly&&!authorizeOnly&&!/^G[A-Z2-7]{55}$/.test(wallet)){show("Enter your 56-character public Testnet wallet address.","error");walletField.focus();return;}
+ if(!testOnly&&!authorizeOnly&&!/^[a-f0-9]{48}$/.test(code)){show("Enter the private invitation code supplied by the operator.","error");inviteField.focus();return;}
  busy=true;sync();show("Waiting for Pi Browser authorization…");
  let stage="Pi authentication";
  try{
   let incomplete=false;
-  const auth=await timed(window.Pi.authenticate(["username"],()=>{incomplete=true;}),75000,"Pi authentication timed out");
+  const auth=await timed(window.Pi.authenticate(testOnly?["username"]:["username","payments","wallet_address"],()=>{incomplete=true;}),75000,"Pi authentication timed out");
   if(incomplete){show("An incomplete payment requires review. Nothing was submitted.","error");return;}
   if(!auth||typeof auth.accessToken!=="string"||!auth.user||!auth.user.uid)throw new Error("Incomplete authentication");
   if(!consent.checked){show("Consent withdrawn. Nothing was submitted.","error");return;}
@@ -65,10 +73,11 @@ form.addEventListener("submit",async function(e){
   const controller=new AbortController();
   const timer=setTimeout(()=>controller.abort(),20000);
   let response;
-  try{response=await fetch("/api/register-pending",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",redirect:"error",signal:controller.signal,body:JSON.stringify({accessToken:auth.accessToken,consent:true,claimedWallet:wallet,invite:code})});}
+  try{response=await fetch(authorizeOnly?"/api/authorize-payment":"/api/register-pending",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",redirect:"error",signal:controller.signal,body:JSON.stringify(authorizeOnly?{accessToken:auth.accessToken,consent:true}:{accessToken:auth.accessToken,consent:true,claimedWallet:wallet,invite:code})});}
   finally{clearTimeout(timer);}
-  if(!response.ok){show(response.status===429?"Too many requests. Please wait and retry.":"Registration could not be verified. Check your invitation code and wallet address, then retry.","error");return;}
+  if(!response.ok){if(authorizeOnly){show(response.status===403?"Pi did not grant the required wallet/payment permissions. Open Pi Browser and allow both.":"Authorization could not be verified. Use the exact Pi account you registered with and retry.","error");return;}show(response.status===429?"Too many requests. Please wait and retry.":"Registration could not be verified. Check your invitation code and wallet address, then retry.","error");return;}
   const result=await response.json();
+  if(authorizeOnly){if(result.authorized!==true||result.paymentEnabled!==false)throw Error("Unexpected response");finished=true;show("Testnet receipt permission confirmed. No payment was sent. You may close this page.","success");return;}
   if(result.registeredPending!==true||result.paymentEnabled!==false)throw new Error("Unexpected response");
   inviteField.value="";finished=true;
   show("Registration received successfully. Wallet verification is pending. No payment was sent.","success");
@@ -86,7 +95,7 @@ sdk.onload=async function(){
  try{
   if(!window.Pi||typeof window.Pi.init!=="function")throw new Error("Pi SDK unavailable");
   await timed(window.Pi.init({version:"2.0",sandbox:false}),12000,"Pi initialization timed out");
-  ready=true;show("Ready. "+(testOnly?"Confirm the test and sign in.":"Enter your wallet address and invitation code, then sign in."));sync();
+  ready=true;show("Ready. "+(testOnly?"Confirm the test and sign in.":authorizeOnly?"Tick the consent box and authorize with the same Pi account.":"Enter your wallet address and invitation code, then sign in."));sync();
  }catch(e){show("Pi SDK initialization failed. Open the registered Testnet URL in Pi Browser and reload.","error");}
 };
 sdk.onerror=function(){clearTimeout(loadTimer);show("Could not load Pi SDK. Check your connection and reload inside Pi Browser.","error");};
@@ -116,7 +125,7 @@ export async function start(){
   console.log("Database ready; invitations=5 registrations="+await pendingStore.count());
   let validationKey=null;
   try{const key=readFileSync(new URL("../validation-key.txt",import.meta.url),"utf8");if(/^[a-fA-F0-9]{128}\s*$/.test(key))validationKey=key;}catch{}
-  const readOnly=createOperatorHandler({origin:RENDER_ORIGIN,counts:async()=>({registered:Number(await pendingStore.count()),ledger:await createPgLedger(pool).summary()}),blockedPlan:async()=>(await pool.query("SELECT slot,uid,wallet,source,network,amount,payment_id FROM beyond_rewards.a2u_testnet_ledger WHERE state='blocked' AND payment_id IS NOT NULL ORDER BY slot LIMIT 1")).rows[0]});
+  const readOnly=createOperatorHandler({origin:RENDER_ORIGIN,counts:async()=>({registered:Number(await pendingStore.count()),paymentAuthorized:Number((await pool.query("SELECT count(*)::int AS n FROM beyond_rewards.pending_candidates WHERE payment_scopes_granted_at IS NOT NULL")).rows[0].n),ledger:await createPgLedger(pool).summary()}),blockedPlan:async()=>(await pool.query("SELECT slot,uid,wallet,source,network,amount,payment_id FROM beyond_rewards.a2u_testnet_ledger WHERE state='blocked' AND payment_id IS NOT NULL ORDER BY slot LIMIT 1")).rows[0]});
   const execute=createExecutionHandler({origin:RENDER_ORIGIN,pool});
   const cancel=createCancellationHandler({origin:RENDER_ORIGIN,pool});
   const operatorHandler=(req,res,path)=>path==="/api/operator/pay-one"?execute(req,res,path):path==="/api/operator/cancel-one"?cancel(req,res,path):readOnly(req,res,path);

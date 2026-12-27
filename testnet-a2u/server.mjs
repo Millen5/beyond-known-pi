@@ -18,8 +18,9 @@ export function createRegistrationServer({store,origin,verify=verifyEnrollment,p
   if(req.method==="GET"&&pathname==="/health")return reply(200,{ok:true,mode:"registration-only",enrollmentEnabled:liveEnrollment,identityProbeEnabled:identityProbe,pendingEnrollmentEnabled:pendingEnrollment,paymentsEnabled:false});
   const probing=pathname==="/api/verify-identity";
   const pending=pathname==="/api/register-pending";
-  if(req.method!=="POST"||(!probing&&!pending&&pathname!=="/api/register"))return reply(404,{error:"Not found"});
-  if(probing?!identityProbe:pending?!pendingEnrollment:!liveEnrollment)return reply(503,{error:"Enrollment not enabled"});
+  const authorizing=pathname==="/api/authorize-payment";
+  if(req.method!=="POST"||(!probing&&!pending&&!authorizing&&pathname!=="/api/register"))return reply(404,{error:"Not found"});
+  if(probing?!identityProbe:(pending||authorizing)?!pendingEnrollment:!liveEnrollment)return reply(503,{error:"Enrollment not enabled"});
   const originAccepted=req.headers.origin===allowedOrigin||(probing&&identityProbe&&probeProxyOrigin!==null&&req.headers.origin===probeProxyOrigin);
   const pendingProxyAccepted=pending&&pendingEnrollment&&pendingProxyOrigin!==null&&req.headers.origin===pendingProxyOrigin&&req.headers["x-beyond-registration"]==="v1";
   if(!(originAccepted||pendingProxyAccepted)||!/^application\/json(?:;|$)/i.test(req.headers["content-type"]||"")){
@@ -35,9 +36,18 @@ export function createRegistrationServer({store,origin,verify=verifyEnrollment,p
   try{
    let body="";for await(const chunk of req){body+=chunk.toString();if(Buffer.byteLength(body)>12000){reply(413,{error:"Request too large"});return;}}
    const input=JSON.parse(body);
+   if(authorizing){
+    if(typeof pendingStore.authorizePayment!=="function")return reply(503,{error:"Authorization unavailable"});
+    const identity=await pendingVerify({accessToken:input.accessToken,consent:input.consent});
+    if(identity.walletScopeGranted!==true||identity.paymentsScopeGranted!==true)return reply(403,{error:"Pi payment or wallet permission not granted"});
+    if(input.consent!==true)throw Error("Consent required");
+    const result=await pendingStore.authorizePayment({verifiedUid:identity.uid,consent:true});
+    if(result.authorized!==true)throw Error("Authorization rejected");
+    return reply(200,{authorized:true,paymentEnabled:false});
+   }
    if(pending){
     const identity=await pendingVerify({accessToken:input.accessToken,consent:input.consent});
-    const result=await pendingStore.registerPending({verifiedUid:identity.uid,claimedWallet:input.claimedWallet,invite:input.invite,consent:input.consent});
+    const result=await pendingStore.registerPending({verifiedUid:identity.uid,claimedWallet:input.claimedWallet,invite:input.invite,consent:input.consent,scopesGranted:identity.walletScopeGranted===true&&identity.paymentsScopeGranted===true});
     if(result.registeredPending!==true)throw Error("Pending intake rejected");
     return reply(200,{registeredPending:true,walletVerified:false,paymentEnabled:false});
    }
