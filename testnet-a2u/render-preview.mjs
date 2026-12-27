@@ -9,6 +9,27 @@ import {createPostgresCandidateStore} from "./postgres-candidate-store.mjs";
 
 import {randomBytes,createHash} from "node:crypto";
 const firstWalletHash="a321dd998b3a58528f2bbe63d99d206659eeb3408f98cf89eba9e67d8524dd28";
+function setupPage(res){
+ const nonce=randomBytes(20).toString("hex");
+ res.writeHead(200,{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","X-Frame-Options":"DENY","Content-Security-Policy":"default-src 'none'; script-src 'nonce-"+nonce+"'; style-src 'nonce-"+nonce+"'; connect-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"});
+ res.end(`<!doctype html><html lang="sw"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Beyond • Token</title>
+ <style nonce="${nonce}">body{font:17px/1.6 system-ui;color:white;background:#101126;margin:10vh auto;padding:20px;max-width:410px}h1,code{color:#efd291}button,input{padding:14px;width:100%;font:inherit;box-sizing:border-box;border-radius:12px;margin:8px 0}button{background:#efd291;color:#141629;font-weight:bold}</style>
+ <small>BEYOND THE KNOWN · TESTNET</small><h1>Token ya kutuma</h1>
+ <p>Tumia ikiwa token haipo kwenye Render. Itatengenezwa kwenye kifaa hiki pekee. Usimtumie mtu mwingine.</p>
+ <code>PI_A2U_EXECUTION_TOKEN</code>
+ <button id="make">Tengeneza na unakili</button><input id="fallback" hidden readonly aria-label="Token ya kunakili mwenyewe" autocomplete="off" spellcheck="false"><p role="status" id="msg"></p>
+ <script nonce="${nonce}">
+ const button=document.getElementById('make'),msg=document.getElementById('msg'),field=document.getElementById('fallback');
+ let value='';
+ button.onclick=async()=>{
+ if(!value)value=Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,'0')).join('');
+ button.textContent='Nakili token ileile';
+ try{await navigator.clipboard.writeText(value);msg.textContent='Imenakiliwa. Bandika kwenye Value ya Render. Usipige picha.'}
+ catch{field.hidden=false;field.value=value;field.focus();field.select();msg.textContent='Chagua Copy kisha bandika kwenye Value ya Render. Usipige picha.'}
+ };
+ </script></html>`);
+ return true;
+}
 export function firstPaymentPage(res){
  const nonce=randomBytes(20).toString("hex");
  res.writeHead(200,{"Content-Type":"text/html; charset=utf-8","X-Frame-Options":"DENY","Content-Security-Policy":"default-src 'none'; connect-src 'self'; script-src 'nonce-"+nonce+"'; style-src 'nonce-"+nonce+"'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"});
@@ -164,7 +185,7 @@ export async function start(){
    }};
   }});
   const cancel=createCancellationHandler({origin:RENDER_ORIGIN,pool});
-  const operatorHandler=(req,res,path)=>path==="/operator/first"&&req.method==="GET"?firstPaymentPage(res):path==="/api/operator/pay-one"?execute(req,res,path):path==="/api/operator/cancel-one"?cancel(req,res,path):readOnly(req,res,path);
+  const operatorHandler=(req,res,path)=>path==="/operator/setup"&&req.method==="GET"?setupPage(res):path==="/operator/first"&&req.method==="GET"?firstPaymentPage(res):path==="/api/operator/pay-one"?execute(req,res,path):path==="/api/operator/cancel-one"?cancel(req,res,path):readOnly(req,res,path);
   server=createRenderRegistrationServer({pendingStore,validationKey,operatorHandler});
   server.requestTimeout=25000;server.headersTimeout=10000;
   await new Promise((resolve,reject)=>{server.once("error",reject);server.listen(Number(process.env.PORT||10000),"0.0.0.0",resolve);});
