@@ -7,6 +7,35 @@ import {createCancellationHandler} from "./a2u-cancellation.mjs";
 import {createOperatorHandler} from "./operator-preflight.mjs";
 import {createPostgresCandidateStore} from "./postgres-candidate-store.mjs";
 
+import {randomBytes,createHash} from "node:crypto";
+const firstWalletHash="a321dd998b3a58528f2bbe63d99d206659eeb3408f98cf89eba9e67d8524dd28";
+export function firstPaymentPage(res){
+ const nonce=randomBytes(20).toString("hex");
+ res.writeHead(200,{"Content-Type":"text/html; charset=utf-8","X-Frame-Options":"DENY","Content-Security-Policy":"default-src 'none'; connect-src 'self'; script-src 'nonce-"+nonce+"'; style-src 'nonce-"+nonce+"'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"});
+ res.end(`<!doctype html><html lang="sw"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Beyond • Pi Testnet</title>
+ <style nonce="${nonce}">body{background:#101126;color:#fff;font:17px/1.5 system-ui;margin:8vh auto;padding:20px;max-width:420px}small,h1{color:#efd291}code{overflow-wrap:anywhere;display:block;background:#23253c;padding:14px;border-radius:12px}input,button{font:inherit;padding:14px;border-radius:10px;box-sizing:border-box}input[type=password],button{width:100%;margin:12px 0 20px}button{background:#efd291;color:#11132a;font-weight:bold}button:disabled{opacity:.5}</style>
+ <small>BEYOND THE KNOWN · TESTNET</small><h1>Mshiriki wa kwanza</h1>
+ <code>GD7WLF…JCUGT</code><p>Kiasi <b>1 Test-Pi</b><br>Ada haitazidi 0.1 Test-Pi.</p>
+ <label>PI_A2U_EXECUTION_TOKEN<input id="key" type="password" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+ <label><input id="ok" type="checkbox"> Nimethibitisha anwani na kiasi.</label>
+ <button disabled id="send">Tuma 1 Test-Pi</button><p role="status" id="status"></p>
+ <script nonce="${nonce}">
+ const el=id=>document.getElementById(id), key=el('key'), ok=el('ok'), send=el('send'), out=el('status');
+ let used=false;
+ key.oninput=ok.onchange=()=>{send.disabled=used||!ok.checked||!/^[a-f0-9]{64}$/.test(key.value.trim())};
+ send.onclick=async()=>{
+ if(used||send.disabled||!confirm('Tuma 1 Test-Pi kwa GD7WLF…JCUGT?'))return;
+ used=true;send.disabled=true;const token=key.value.trim();key.value='';ok.checked=false;
+ out.textContent='Inakaguliwa…';
+ try{
+ const response=await fetch('/api/operator/pay-one',{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({slot:1,network:'Pi Testnet',confirm:'SEND 1 TEST-PI'})});
+ const data=await response.json();
+ out.textContent=response.ok&&data.state==='completed'?'Seva imethibitisha malipo. Hakiki kwenye blockchain.':'Usirudie. Hali · '+(data.code||response.status);
+ }catch{out.textContent='Matokeo hayajajulikana. Usirudie kabla ya ukaguzi.'}
+ };
+ </script></html>`);
+ return true;
+}
 export const RENDER_ORIGIN="https://beyond-rewards-testnet.onrender.com";
 export const registrationPage=`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Beyond Rewards – Testnet</title>
@@ -126,9 +155,16 @@ export async function start(){
   let validationKey=null;
   try{const key=readFileSync(new URL("../validation-key.txt",import.meta.url),"utf8");if(/^[a-fA-F0-9]{128}\s*$/.test(key))validationKey=key;}catch{}
   const readOnly=createOperatorHandler({origin:RENDER_ORIGIN,counts:async()=>({registered:Number(await pendingStore.count()),paymentAuthorized:Number((await pool.query("SELECT count(*)::int AS n FROM beyond_rewards.pending_candidates WHERE payment_scopes_granted_at IS NOT NULL")).rows[0].n),ledger:await createPgLedger(pool).summary()}),blockedPlan:async()=>(await pool.query("SELECT slot,uid,wallet,source,network,amount,payment_id FROM beyond_rewards.a2u_testnet_ledger WHERE state='blocked' AND payment_id IS NOT NULL ORDER BY slot LIMIT 1")).rows[0]});
-  const execute=createExecutionHandler({origin:RENDER_ORIGIN,pool});
+  const execute=createExecutionHandler({origin:RENDER_ORIGIN,pool,makeLedger(db){
+   const ledger=createPgLedger(db);
+   return {...ledger,async preview(slot){
+    const plan=await ledger.preview(slot);
+    if(slot===1&&createHash("sha256").update(plan.wallet).digest("hex")!==firstWalletHash)throw Error("Recipient changed");
+    return plan;
+   }};
+  }});
   const cancel=createCancellationHandler({origin:RENDER_ORIGIN,pool});
-  const operatorHandler=(req,res,path)=>path==="/api/operator/pay-one"?execute(req,res,path):path==="/api/operator/cancel-one"?cancel(req,res,path):readOnly(req,res,path);
+  const operatorHandler=(req,res,path)=>path==="/operator/first"&&req.method==="GET"?firstPaymentPage(res):path==="/api/operator/pay-one"?execute(req,res,path):path==="/api/operator/cancel-one"?cancel(req,res,path):readOnly(req,res,path);
   server=createRenderRegistrationServer({pendingStore,validationKey,operatorHandler});
   server.requestTimeout=25000;server.headersTimeout=10000;
   await new Promise((resolve,reject)=>{server.once("error",reject);server.listen(Number(process.env.PORT||10000),"0.0.0.0",resolve);});
